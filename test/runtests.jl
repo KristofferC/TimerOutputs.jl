@@ -1603,6 +1603,27 @@ end
     @test_throws ArgumentError sprint((io, x) -> show(io, x; maxdepth = 0), to)
 end
 
+@testset "minpercent" begin
+    to = TimerOutput()
+    for (label, t) in ("big" => 10^9, "mid" => 10^8, "tiny1" => 10^5, "tiny2" => 3 * 10^5)
+        s = push!(to, label)
+        s.ncalls, s.time, s.time_min, s.time_max = 1, t, t, t
+        pop!(to)
+    end
+    str = sprint((io, x) -> show(io, x; minpercent = 5), to)
+    @test occursin("big", str) && occursin("mid", str)
+    @test !occursin("tiny", str)
+    @test occursin(r"\(2 others\)\s+2\s+400μs", str)
+    # the folded row comes last whatever the sort order
+    str = sprint((io, x) -> show(io, x; minpercent = 5, sortby = :name), to)
+    @test findfirst("(2 others)", str)[1] > findfirst("mid", str)[1]
+    # a lone small section is not folded
+    str = sprint((io, x) -> show(io, x; minpercent = 0.02), to)
+    @test occursin("tiny1", str) && !occursin("others", str)
+    @test !occursin("others", sprint(show, to))
+    @test_throws ArgumentError sprint((io, x) -> show(io, x; minpercent = -1), to)
+end
+
 @testset "columns selection" begin
     to = TimerOutput()
     @timeit to "a" @timeit to "b" 1 + 1
