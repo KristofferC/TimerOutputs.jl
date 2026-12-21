@@ -223,6 +223,8 @@ The `print_timer([io::IO = stdout], to::TimerOutput, kwargs)`, (or `show`) takes
 * `sortby::Symbol` ─ sort the sections according to `:time` (default), `:ncalls`, `:allocations`, `:name` or `:firstexec`
 * `linechars::Symbol` ─ use either `:unicode` (default) or `:ascii` for a pure ASCII table
 * `maxdepth::Int` ─ only print sections nested up to this depth (default: no limit)
+* `minpercent::Real` ─ fold sibling sections that each take less than this percentage of the
+  total measured time into a single gray `(n others)` row (default `0`, show everything)
 * `complement::Bool` ─ also show what was *not* timed, in gray: a `~untimed~` row with the
   wall time and allocations outside all sections, and a `~name~` row under each section with
   the part not covered by its subsections (default `false`)

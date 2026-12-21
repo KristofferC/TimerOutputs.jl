@@ -257,6 +257,7 @@ struct TableOptions
     columns::Vector{ColumnSpec}
     ascii::Bool
     maxdepth::Int
+    minpercent::Float64
     complement::Bool
     header::Bool # show the group header and totals block above the column labels
     guides::NTuple{4, String}
@@ -307,9 +308,30 @@ function section_labels(children::Vector{Section}, parent_srcfile::Union{String,
     return [counts[shorts[i]] == 1 ? shorts[i] : children[i].name for i in eachindex(children)]
 end
 
+# The `(n others)` row standing in for the siblings hidden by `minpercent`:
+# their statistics combined as if they were one section.
+function others_section(small::Vector{Section})
+    others = Section(
+        string("(", length(small), " others)"), 0, 0, 0, 0, typemax(Int64),
+        Section[], nothing, nothing
+    )
+    for c in small
+        others.ncalls += c.ncalls
+        others.time += c.time
+        others.allocs += c.allocs
+        others.gc_time += c.gc_time
+        others.time_min = min(others.time_min, c.time_min)
+        others.time_max = max(others.time_max, c.time_max)
+        others.time_sq += c.time_sq
+    end
+    return others
+end
+
 # Top level sections print flush; nested ones get tree guides. `gray` collects
 # the indices of complement rows for the highlighter. `extra` is a synthetic
-# complement row to show among the children of `s`.
+# complement row to show among the children of `s`. Siblings below
+# `opts.minpercent` of the total time are folded into one gray `(n others)`
+# row, shown last; a lone such sibling is kept, as folding it saves nothing.
 function table_rows!(
         rows::Vector{Vector{String}}, gray::Vector{Int}, heats::Vector{NTuple{2, Float64}},
         s::Section, ∑t, ∑b,
@@ -319,13 +341,27 @@ function table_rows!(
     toplevel = depth == 1
     ctx = CellContext(∑t, ∑b, toplevel, opts.ascii)
     children = copy(s.children)
+    others = nothing
+    if opts.minpercent > 0 && ∑t > 0
+        issmall(c) = 100 * c.time < opts.minpercent * ∑t
+        small = filter(issmall, children)
+        if length(small) > 1
+            filter!(!issmall, children)
+            others = others_section(small)
+        end
+    end
     extra === nothing || push!(children, extra.section)
     sort_sections!(children, opts.sortby)
     labels = section_labels(children, s.srcfile)
+    if others !== nothing
+        push!(children, others)
+        push!(labels, others.name)
+    end
     for (i, child) in enumerate(children)
         islast = i == length(children)
-        synthetic = extra !== nothing && child === extra.section
-        blank = synthetic && !extra.full_stats
+        isextra = extra !== nothing && child === extra.section
+        synthetic = isextra || child === others
+        blank = isextra && !extra.full_stats
         label = labels[i]
         name = toplevel ? label : string(prefix, islast ? opts.guides[2] : opts.guides[1], label)
         row = Vector{String}(undef, 1 + length(opts.columns))
@@ -382,18 +418,20 @@ function Base.show(io::IO, s::Section; kwargs...)
     return show_table(io, s; kwargs...)
 end
 
-function validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, complement)
+function validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, minpercent, complement)
     sortby in SORTBY_OPTIONS ||
         throw(ArgumentError("sortby should be :time, :allocations, :ncalls, :name, or :firstexec, got $sortby"))
     linechars in (:unicode, :ascii) ||
         throw(ArgumentError("linechars should be :unicode or :ascii, got $linechars"))
     maxdepth >= 1 ||
         throw(ArgumentError("maxdepth should be at least 1, got $maxdepth"))
+    0 <= minpercent <= 100 ||
+        throw(ArgumentError("minpercent should be between 0 and 100, got $minpercent"))
     # like 0.5, the most minimal selection also drops the header block
     header = !(compact && !allocations && columns === nothing)
     columns = resolve_columns(columns === nothing ? default_columns(allocations, compact, bars, gc) : columns)
     return TableOptions(
-        sortby, columns, linechars === :ascii, maxdepth, complement, header,
+        sortby, columns, linechars === :ascii, maxdepth, minpercent, complement, header,
         tree_guides(linechars)
     )
 end
@@ -405,11 +443,11 @@ function show_table(
         io::IO, to::TimerOutput;
         sortby::Symbol = :time, allocations::Bool = true, compact::Bool = false,
         bars::Bool = true, gc::Bool = false, columns::Union{Nothing, AbstractVector{Symbol}} = nothing,
-        linechars::Symbol = :unicode, maxdepth::Int = typemax(Int),
+        linechars::Symbol = :unicode, maxdepth::Int = typemax(Int), minpercent::Real = 0,
         complement::Bool = false, title::String = "",
         pretty_table_kwargs::NamedTuple = (;)
     )
-    opts = validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, complement)
+    opts = validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, minpercent, complement)
 
     Δt = time_ns() - to.start_time
     Δb = gc_bytes() - to.start_allocs
@@ -445,11 +483,11 @@ function show_table(
         io::IO, s::Section;
         sortby::Symbol = :time, allocations::Bool = true, compact::Bool = false,
         bars::Bool = true, gc::Bool = false, columns::Union{Nothing, AbstractVector{Symbol}} = nothing,
-        linechars::Symbol = :unicode, maxdepth::Int = typemax(Int),
+        linechars::Symbol = :unicode, maxdepth::Int = typemax(Int), minpercent::Real = 0,
         complement::Bool = false, title::String = "",
         pretty_table_kwargs::NamedTuple = (;)
     )
-    opts = validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, complement)
+    opts = validated_options(; sortby, allocations, compact, bars, gc, columns, linechars, maxdepth, minpercent, complement)
     ∑t, ∑b = s.ncalls > 0 ? (s.time, s.allocs) : totmeasured(s)
     # `_show_table` renders the children of its root. Wrap the section in a
     # detached display-only root so the section itself is the first row.
