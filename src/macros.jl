@@ -39,7 +39,11 @@ Like [`@timeit`](@ref), but compiled away unless debug timings are enabled for
 the enclosing module with `TimerOutputs.enable_debug_timings(mod)`.
 """
 macro timeit_debug(args...)
-    if !isdefined(__module__, :timeit_debug_enabled)
+    # `invokelatest`: on Julia 1.12+ `isdefined` only sees bindings from the
+    # world age the expansion started in, so a second `@timeit_debug` in the
+    # same top-level expression would not see the definition below and would
+    # define `timeit_debug_enabled` again.
+    if !Base.invokelatest(isdefined, __module__, :timeit_debug_enabled)
         Core.eval(__module__, :(timeit_debug_enabled() = false))
     end
     return timer_expr(__source__, __module__, true, args...)
