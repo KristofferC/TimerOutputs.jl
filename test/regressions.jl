@@ -200,4 +200,25 @@ end
     @test last(child.data.span) <= last(parent.data.span)
 end
 
+# The first `@timeit_debug` in a module defines `timeit_debug_enabled()` there.
+# Expanding two of them in one top-level expression must define it only once;
+# on Julia 1.12+ a second definition warns "Method definition ... overwritten"
+# (#247). Checked in a subprocess because `--warn-overwrite` and `--depwarn`
+# are startup flags.
+@testset "@timeit_debug expanded twice in one expression (#247)" begin
+    script = """
+    using TimerOutputs
+    macroexpand(Main, quote
+        @timeit_debug to "a" sin(1.0)
+        @timeit_debug to "b" cos(1.0)
+    end)
+    """
+    cmd = `$(Base.julia_cmd()) --startup-file=no --warn-overwrite=yes --depwarn=error --project=$(Base.active_project()) -e $script`
+    mktemp() do path, io
+        close(io)
+        @test success(pipeline(cmd; stdout = devnull, stderr = path))
+        @test !occursin("overwritten", read(path, String))
+    end
+end
+
 end # module
